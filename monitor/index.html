@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MoE Training Monitor</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0a0a0f; color: #fafafa; font-family: system-ui, -apple-system, sans-serif; min-height: 100vh; padding: 1.5rem; }
+    .wrap { max-width: 1200px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; font-weight: 600; letter-spacing: -0.02em; }
+    .sub { font-size: 0.8rem; color: #71717a; margin-top: 0.25rem; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; }
+    .header-right { display: flex; align-items: center; gap: 0.75rem; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; animation: pulse 2s infinite; display: inline-block; }
+    .dot.off { background: #ef4444; animation: none; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .status { font-size: 0.8rem; color: #71717a; }
+    select { background: #18181b; border: 1px solid #27272a; color: #a1a1aa; font-size: 0.8rem; border-radius: 0.4rem; padding: 0.3rem 0.5rem; outline: none; }
+    .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.75rem; margin-bottom: 1rem; }
+    @media (max-width: 768px) { .stats { grid-template-columns: repeat(3, 1fr); } }
+    .stat { background: #111116; border: 1px solid #1e1e26; border-radius: 0.6rem; padding: 0.9rem; }
+    .stat-label { font-size: 0.65rem; color: #71717a; text-transform: uppercase; letter-spacing: 0.08em; }
+    .stat-val { font-size: 1.4rem; font-family: 'SF Mono', 'Menlo', monospace; font-weight: 600; margin-top: 0.3rem; }
+    .stat-val.green { color: #34d399; }
+    .stat-val.amber { color: #fbbf24; }
+    .card { background: #111116; border: 1px solid #1e1e26; border-radius: 0.6rem; padding: 1rem; margin-bottom: 0.75rem; }
+    .progress-row { display: flex; justify-content: space-between; font-size: 0.8rem; color: #71717a; margin-bottom: 0.5rem; }
+    .progress-bg { width: 100%; background: #18181b; border-radius: 999px; height: 8px; }
+    .progress-fill { background: #10b981; height: 8px; border-radius: 999px; transition: width 0.5s; }
+    .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 0.75rem; }
+    @media (max-width: 768px) { .charts { grid-template-columns: 1fr; } }
+    .chart-title { font-size: 0.8rem; color: #a1a1aa; margin-bottom: 0.5rem; }
+    canvas { width: 100%; height: 180px; display: block; }
+    .config-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; font-size: 0.8rem; }
+    @media (max-width: 768px) { .config-grid { grid-template-columns: repeat(2, 1fr); } }
+    .config-grid .ck { color: #52525b; }
+    .config-grid .cv { font-family: 'SF Mono', 'Menlo', monospace; margin-top: 0.15rem; }
+    .wbtn { background: #18181b; border: 1px solid #27272a; color: #a1a1aa; font-size: 0.75rem; border-radius: 0.35rem; padding: 0.25rem 0.6rem; cursor: pointer; }
+    .wbtn.active { background: #10b981; color: #0a0a0f; border-color: #10b981; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>MoE Training Monitor</h1>
+        <div class="sub" id="subtitle">Loading...</div>
+      </div>
+      <div class="header-right">
+        <span class="dot" id="status-dot"></span>
+        <span class="status" id="status-text">Connecting...</span>
+        <select id="refresh-rate">
+          <option value="5">5s</option>
+          <option value="10" selected>10s</option>
+          <option value="30">30s</option>
+          <option value="60">60s</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="stat-label">Loss</div><div class="stat-val" id="stat-loss">--</div></div>
+      <div class="stat"><div class="stat-label">Step</div><div class="stat-val" id="stat-step">--</div></div>
+      <div class="stat"><div class="stat-label">Progress</div><div class="stat-val" id="stat-progress">--</div></div>
+      <div class="stat"><div class="stat-label" id="stat-tokens-label">Tokens</div><div class="stat-val" id="stat-tokens">--</div></div>
+      <div class="stat"><div class="stat-label">VRAM</div><div class="stat-val" id="stat-vram">--</div></div>
+      <div class="stat"><div class="stat-label" id="stat-tps-label">Throughput</div><div class="stat-val" id="stat-tps">--</div></div>
+    </div>
+
+    <div class="card">
+      <div class="progress-row">
+        <span id="progress-label">Training progress</span>
+        <span id="progress-eta">ETA: --</span>
+      </div>
+      <div class="progress-bg"><div class="progress-fill" id="progress-bar" style="width:0%"></div></div>
+    </div>
+
+    <div style="display:flex;gap:0.5rem;margin-bottom:0.75rem;align-items:center;">
+      <span style="font-size:0.75rem;color:#71717a;">Window:</span>
+      <button class="wbtn" data-w="25">25</button>
+      <button class="wbtn" data-w="50">50</button>
+      <button class="wbtn active" data-w="100">100</button>
+      <button class="wbtn" data-w="500">500</button>
+      <button class="wbtn" data-w="0">All</button>
+    </div>
+    <div class="charts">
+      <div class="card"><div class="chart-title">Training Loss</div><canvas id="loss-chart"></canvas></div>
+      <div class="card"><div class="chart-title">Aux Loss</div><canvas id="aux-chart"></canvas></div>
+      <div class="card"><div class="chart-title">Learning Rate</div><canvas id="lr-chart"></canvas></div>
+      <div class="card"><div class="chart-title" id="tps-chart-title">Steps/min</div><canvas id="tps-chart"></canvas></div>
+    </div>
+
+    <div class="card">
+      <div class="chart-title" style="margin-bottom:0.6rem">Configuration</div>
+      <div class="config-grid" id="config-grid"></div>
+    </div>
+  </div>
+
+  <script>
+    // ── Tiny canvas line chart ──
+    function drawChart(canvas, data, color) {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      const W = rect.width, H = rect.height;
+      const pad = { t: 10, r: 10, b: 22, l: 50 };
+      const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+
+      ctx.clearRect(0, 0, W, H);
+
+      if (!data || data.length < 2) {
+        ctx.fillStyle = '#3f3f46';
+        ctx.font = '12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('No data', W / 2, H / 2);
+        return;
+      }
+
+      const vals = data.map(d => d.v);
+      const steps = data.map(d => d.s);
+      // Use 2nd/98th percentile for Y-axis to exclude outlier spikes
+      const sorted = [...vals].sort((a, b) => a - b);
+      const p2 = sorted[Math.floor(sorted.length * 0.02)];
+      const p98 = sorted[Math.ceil(sorted.length * 0.98) - 1];
+      let min = p2, max = p98;
+      // Add 10% padding so lines don't touch edges
+      const pad_y = (max - min) * 0.1 || 0.01;
+      min -= pad_y;
+      max += pad_y;
+      if (max - min < 1e-9) { min -= 1; max += 1; }
+      const range = max - min;
+
+      // Grid lines + Y labels
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillStyle = '#52525b';
+      ctx.font = '10px SF Mono, Menlo, monospace';
+      ctx.textAlign = 'right';
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.t + ch - (i / 4) * ch;
+        ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+        const v = min + (i / 4) * range;
+        ctx.fillText(v >= 1000 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(3) : v.toExponential(1), pad.l - 5, y + 3);
+      }
+
+      // X labels
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#52525b';
+      const xTicks = Math.min(6, data.length);
+      for (let i = 0; i < xTicks; i++) {
+        const idx = Math.round(i * (data.length - 1) / (xTicks - 1));
+        const x = pad.l + (idx / (data.length - 1)) * cw;
+        ctx.fillText(steps[idx], x, H - 4);
+      }
+
+      // Line
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < data.length; i++) {
+        const x = pad.l + (i / (data.length - 1)) * cw;
+        const raw_y = pad.t + ch - ((vals[i] - min) / range) * ch;
+        const y = Math.max(pad.t, Math.min(pad.t + ch, raw_y)); // clamp to chart area
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Fill under
+      const lastX = pad.l + cw;
+      const baseline = pad.t + ch;
+      ctx.lineTo(lastX, baseline);
+      ctx.lineTo(pad.l, baseline);
+      ctx.closePath();
+      ctx.fillStyle = color.replace(')', ', 0.08)').replace('rgb', 'rgba');
+      ctx.fill();
+    }
+
+    function downsample(arr, max) {
+      if (arr.length <= max) return arr;
+      const step = Math.ceil(arr.length / max);
+      const r = [];
+      for (let i = 0; i < arr.length; i += step) r.push(arr[i]);
+      if (r[r.length - 1] !== arr[arr.length - 1]) r.push(arr[arr.length - 1]);
+      return r;
+    }
+
+    let chartWindow = 100; // default: last 100 steps
+    let lastSteps = [];
+
+    function applyWindow(steps) {
+      if (chartWindow <= 0 || steps.length <= chartWindow) return steps;
+      return steps.slice(-chartWindow);
+    }
+
+    function updateCharts(steps) {
+      lastSteps = steps;
+      const windowed = applyWindow(steps);
+      const s = downsample(windowed, 400);
+      drawChart(document.getElementById('loss-chart'), s.map(d => ({ s: d.step, v: d.loss })), 'rgb(16, 185, 129)');
+      drawChart(document.getElementById('aux-chart'), s.map(d => ({ s: d.step, v: d.aux })), 'rgb(245, 158, 11)');
+      drawChart(document.getElementById('lr-chart'), s.map(d => ({ s: d.step, v: d.lr })), 'rgb(99, 102, 241)');
+
+      // Throughput: steps/min or tok/s
+      const tps = [];
+      for (let i = 1; i < s.length; i++) {
+        const dt = s[i].minutes - s[i - 1].minutes;
+        if (dt <= 0) continue;
+        if (s[i].tokens_m > 0 && s[i - 1].tokens_m > 0) {
+          tps.push({ s: s[i].step, v: (s[i].tokens_m - s[i - 1].tokens_m) * 1e6 / (dt * 60) });
+        } else {
+          tps.push({ s: s[i].step, v: (s[i].step - s[i - 1].step) / dt });
+        }
+      }
+      drawChart(document.getElementById('tps-chart'), tps, 'rgb(6, 182, 212)');
+    }
+
+    // Window buttons
+    document.querySelectorAll('.wbtn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.wbtn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        chartWindow = parseInt(btn.dataset.w);
+        if (lastSteps.length) updateCharts(lastSteps);
+      });
+    });
+
+    function updateStats(data) {
+      const { steps, config } = data;
+      if (!steps.length) return;
+
+      const last = steps[steps.length - 1];
+      const pct = (last.step / last.max_steps) * 100;
+      const isSFT = config.mode === 'sft';
+
+      document.getElementById('stat-loss').textContent = last.loss.toFixed(4);
+      document.getElementById('stat-step').textContent = last.step.toLocaleString();
+      document.getElementById('stat-progress').textContent = pct.toFixed(1) + '%';
+      document.getElementById('stat-vram').textContent = last.vram + 'GB';
+
+      if (isSFT) {
+        document.getElementById('stat-tokens-label').textContent = 'Epoch';
+        document.getElementById('stat-tokens').textContent = (last.epoch || 1) + '/' + (config.epochs || '?');
+        document.getElementById('stat-tps-label').textContent = 'Steps/min';
+        document.getElementById('tps-chart-title').textContent = 'Steps/min';
+        if (steps.length >= 2) {
+          const prev = steps[steps.length - 2];
+          const dt = last.minutes - prev.minutes;
+          if (dt > 0) document.getElementById('stat-tps').textContent = ((last.step - prev.step) / dt).toFixed(1);
+        }
+      } else {
+        document.getElementById('stat-tokens-label').textContent = 'Tokens';
+        document.getElementById('stat-tokens').textContent = last.tokens_m.toFixed(0) + 'M';
+        document.getElementById('stat-tps-label').textContent = 'Throughput';
+        document.getElementById('tps-chart-title').textContent = 'Throughput (tok/s)';
+        if (steps.length >= 2) {
+          const prev = steps[steps.length - 2];
+          const dt = last.minutes - prev.minutes;
+          if (dt > 0) {
+            const tps = (last.tokens_m - prev.tokens_m) * 1e6 / (dt * 60);
+            document.getElementById('stat-tps').textContent = (tps / 1000).toFixed(1) + 'K';
+          }
+        }
+      }
+
+      // Color loss trend
+      const lossEl = document.getElementById('stat-loss');
+      lossEl.className = 'stat-val';
+      if (steps.length >= 20) {
+        const recent = steps.slice(-20).reduce((a, s) => a + s.loss, 0) / 20;
+        const older = steps.slice(-40, -20);
+        if (older.length) {
+          const olderAvg = older.reduce((a, s) => a + s.loss, 0) / older.length;
+          if (recent < olderAvg - 0.01) lossEl.classList.add('green');
+          else if (recent > olderAvg + 0.01) lossEl.classList.add('amber');
+        }
+      }
+
+      // Progress
+      document.getElementById('progress-bar').style.width = pct + '%';
+
+      // ETA
+      if (steps.length >= 2) {
+        const first = steps[0];
+        const spm = (last.step - first.step) / (last.minutes - first.minutes);
+        if (spm > 0) {
+          const minsLeft = (last.max_steps - last.step) / spm;
+          const hrs = minsLeft / 60;
+          document.getElementById('progress-eta').textContent = 'ETA: ' + (hrs > 24 ? (hrs / 24).toFixed(1) + 'd' : hrs.toFixed(1) + 'h');
+        }
+      }
+
+      const mode = isSFT ? 'SFT' : 'Pretrain';
+      document.getElementById('subtitle').textContent = mode + ' | ' + (config.gpu || 'GPU') + ' | seq=' + (config.seq_len || '?') + ' | batch=' + (config.eff_batch || '?') + ' | ' + (data.log_file || '');
+
+      // Config
+      const grid = document.getElementById('config-grid');
+      grid.innerHTML = '';
+      for (const [k, v] of Object.entries(config)) {
+        const d = document.createElement('div');
+        d.innerHTML = '<div class="ck">' + k.replace(/_/g, ' ') + '</div><div class="cv">' + v + '</div>';
+        grid.appendChild(d);
+      }
+    }
+
+    let interval;
+    async function fetchData() {
+      try {
+        const r = await fetch('/api/data');
+        const d = await r.json();
+        updateStats(d);
+        updateCharts(d.steps);
+        document.getElementById('status-dot').className = 'dot';
+        document.getElementById('status-text').textContent = 'Updated ' + new Date().toLocaleTimeString();
+      } catch (e) {
+        document.getElementById('status-dot').className = 'dot off';
+        document.getElementById('status-text').textContent = 'Connection lost';
+      }
+    }
+
+    document.getElementById('refresh-rate').addEventListener('change', e => {
+      clearInterval(interval);
+      interval = setInterval(fetchData, parseInt(e.target.value) * 1000);
+    });
+
+    window.addEventListener('resize', () => fetchData());
+    fetchData();
+    interval = setInterval(fetchData, 10000);
+  </script>
+</body>
+</html>

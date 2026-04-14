@@ -1,0 +1,25 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Large binary files
+models/
+checkpoints/
+*.pt
+*.safetensors
+*.bin
+*.tokens.bin
+data/
+
+# Claude internal
+.claude/scheduled_tasks.lock
